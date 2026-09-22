@@ -16,7 +16,41 @@ class Agent:
             - Initialize any data structures required for learning.
         """
 
-        # TODO
+        with open(layout_file, 'r') as f:
+            self.layout = [line.strip() for line in f.readlines()]
+
+        self.N = len(self.layout)
+
+        self.treasure_locations = []
+        self.pirate_locations = [None, None]
+        for i, row in enumerate(self.layout):
+            for j, cell in enumerate(row):
+                if cell == 'F':
+                    self.F = (i, j)
+                if cell == 'S':
+                    self.S = (i, j)
+
+                if cell == 'T':
+                    self.treasure_locations.append((i, j))
+
+                if cell == '1':
+                    self.pirate_locations[0] = (i, j)
+                if cell == '2':
+                    self.pirate_locations[1] = (i, j)
+
+
+        with open(prob_file, 'r') as f:
+            self.ps = float(f.readline().strip())
+
+            self.p1 = [float(x) for x in f.readline().strip().split()]
+            self.p2 = [float(x) for x in f.readline().strip().split()]
+
+            self.Rs, self.Rt, self.Rf, self.Rp = [float(x) for x in f.readline().strip().split()]
+
+            self.gamma = float(f.readline().strip())
+
+        # Key = (S : tuple(int, int), P1 : tuple(int, int), P2 : tuple(int, int), T : list[tuple(int, int)]) -> Value = double
+        self.V = {}
 
 
     def get_action(self, ship_location, pirate_locations, treasure_locations) -> int:
@@ -47,7 +81,39 @@ class Agent:
         """
 
         # TODO
-        return 0
+
+        Q = []
+        dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
+        for action in range(4):
+            Qa = 0
+            for i, dx, dy in enumerate(dirs):
+                next_S = (min(self.N - 1, max(0, ship_location[0] + dx)), min(self.N - 1, max(0, ship_location[1] + dy)))
+
+                for j, dp1x, dp1y in enumerate(dirs):
+                    next_P1 = (min(self.N - 1, max(0, pirate_locations[0][0] + dp1x)), min(self.N - 1, max(0, pirate_locations[0][1] + dp1y)))
+
+                    for k, dp2x, dp2y in enumerate(dirs):
+                        next_P2 = (min(self.N - 1, max(0, pirate_locations[1][0] + dp2x)), min(self.N - 1, max(0, pirate_locations[1][1] + dp2y)))
+
+                        next_T = []
+                        for t in treasure_locations:
+                            if t != next_S:
+                                next_T.append(t)
+
+                        reward = Rs
+                        if next_S in tresure_locations:
+                            reward += Rt
+                        if next_S == next_P1 or next_S == next_P2:
+                            reward += Rp
+                        if next_S == self.F:
+                            reward += Rf
+
+
+                        next_state = (next_S, next_P1, next_P2, next_T)
+                        Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
+            Q.append(Qa)
+
+        return Q.index(max(Q))
 
 
     def learn_policy(self, time):
@@ -65,3 +131,46 @@ class Agent:
         """
 
         # TODO
+
+        next_V = self.V.copy()
+
+        for t in range(100):
+            for S in [(i, j) for i in range(self.N) for j in range(self.N)]:
+                for P1 in [(i, j) for i in range(self.N) for j in range(self.N)]:
+                    for P2 in [(i, j) for i in range(self.N) for j in range(self.N)]:
+                        for T in [list(treasure_locations) for treasure_locations in self.treasure_locations]:
+                            state = (S, P1, P2, T)
+                            Q = []
+                            dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
+                            for action in range(4):
+                                Qa = 0
+                                for i, dx, dy in enumerate(dirs):
+                                    next_S = (min(self.N - 1, max(0, S[0] + dx)), min(self.N - 1, max(0, S[1] + dy)))
+
+                                    for j, dp1x, dp1y in enumerate(dirs):
+                                        next_P1 = (min(self.N - 1, max(0, P1[0] + dp1x)), min(self.N - 1, max(0, P1[1] + dp1y)))
+
+                                        for k, dp2x, dp2y in enumerate(dirs):
+                                            next_P2 = (min(self.N - 1, max(0, P2[0] + dp2x)), min(self.N - 1, max(0, P2[1] + dp2y)))
+
+                                            next_T = []
+                                            for t in T:
+                                                if t != next_S:
+                                                    next_T.append(t)
+
+                                            reward = Rs
+                                            if next_S in T:
+                                                reward += Rt
+                                            if next_S == next_P1 or next_S == next_P2:
+                                                reward += Rp
+                                            if next_S == self.F:
+                                                reward += Rf
+
+                                            next_state = (next_S, next_P1, next_P2, next_T)
+                                            Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
+                                Q.append(Qa)
+
+                            next_V[state] = max(Q)
+
+            self.V = next_V.copy()
+            
