@@ -1,3 +1,7 @@
+import itertools
+from time import monotonic
+
+
 class Agent:
 
     def __init__(self, layout_file, prob_file):
@@ -86,27 +90,24 @@ class Agent:
         dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
         for action in range(4):
             Qa = 0
-            for i, dx, dy in enumerate(dirs):
+            for i, (dx, dy) in enumerate(dirs):
                 next_S = (min(self.N - 1, max(0, ship_location[0] + dx)), min(self.N - 1, max(0, ship_location[1] + dy)))
 
-                for j, dp1x, dp1y in enumerate(dirs):
+                for j, (dp1x, dp1y) in enumerate(dirs):
                     next_P1 = (min(self.N - 1, max(0, pirate_locations[0][0] + dp1x)), min(self.N - 1, max(0, pirate_locations[0][1] + dp1y)))
 
-                    for k, dp2x, dp2y in enumerate(dirs):
+                    for k, (dp2x, dp2y) in enumerate(dirs):
                         next_P2 = (min(self.N - 1, max(0, pirate_locations[1][0] + dp2x)), min(self.N - 1, max(0, pirate_locations[1][1] + dp2y)))
 
-                        next_T = []
-                        for t in treasure_locations:
-                            if t != next_S:
-                                next_T.append(t)
+                        next_T = tuple(t for t in treasure_locations if t != next_S)
 
-                        reward = Rs
-                        if next_S in tresure_locations:
-                            reward += Rt
+                        reward = self.Rs
+                        if next_S in treasure_locations:
+                            reward += self.Rt
                         if next_S == next_P1 or next_S == next_P2:
-                            reward += Rp
+                            reward += self.Rp
                         if next_S == self.F:
-                            reward += Rf
+                            reward += self.Rf
 
 
                         next_state = (next_S, next_P1, next_P2, next_T)
@@ -132,45 +133,71 @@ class Agent:
 
         # TODO
 
-        next_V = self.V.copy()
+        # Leave a small margin so we return before the budget is actually spent.
+        deadline = monotonic() + 0.95 * time
 
-        for t in range(100):
-            for S in [(i, j) for i in range(self.N) for j in range(self.N)]:
-                for P1 in [(i, j) for i in range(self.N) for j in range(self.N)]:
-                    for P2 in [(i, j) for i in range(self.N) for j in range(self.N)]:
-                        for T in [list(treasure_locations) for treasure_locations in self.treasure_locations]:
-                            state = (S, P1, P2, T)
-                            Q = []
-                            dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
-                            for action in range(4):
-                                Qa = 0
-                                for i, dx, dy in enumerate(dirs):
-                                    next_S = (min(self.N - 1, max(0, S[0] + dx)), min(self.N - 1, max(0, S[1] + dy)))
+        cells = [(i, j) for i in range(self.N) for j in range(self.N)]
+        treasure_sets = [subset for r in range(len(self.treasure_locations) + 1)
+                         for subset in itertools.combinations(self.treasure_locations, r)]
+        states = [(S, P1, P2, T)
+                  for S in cells
+                  for P1 in cells
+                  for P2 in cells
+                  for T in treasure_sets]
 
-                                    for j, dp1x, dp1y in enumerate(dirs):
-                                        next_P1 = (min(self.N - 1, max(0, P1[0] + dp1x)), min(self.N - 1, max(0, P1[1] + dp1y)))
+        dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
+        CHECK_EVERY = 256
 
-                                        for k, dp2x, dp2y in enumerate(dirs):
-                                            next_P2 = (min(self.N - 1, max(0, P2[0] + dp2x)), min(self.N - 1, max(0, P2[1] + dp2y)))
+        # The state space is far too large for a synchronous sweep to finish
+        # within any realistic budget, so update V in place (asynchronous value
+        # iteration) and resume from where the previous pass stopped. That way
+        # every state we do process is real progress, not work thrown away.
+        cursor = 0
+        delta = 0.0
+        processed = 0
 
-                                            next_T = []
-                                            for t in T:
-                                                if t != next_S:
-                                                    next_T.append(t)
+        while True:
+            if processed % CHECK_EVERY == 0 and monotonic() >= deadline:
+                break
 
-                                            reward = Rs
-                                            if next_S in T:
-                                                reward += Rt
-                                            if next_S == next_P1 or next_S == next_P2:
-                                                reward += Rp
-                                            if next_S == self.F:
-                                                reward += Rf
+            if cursor == 0:
+                # Starting a fresh pass over the whole state space.
+                if processed > 0 and delta < 1e-6:
+                    break
+                delta = 0.0
 
-                                            next_state = (next_S, next_P1, next_P2, next_T)
-                                            Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
-                                Q.append(Qa)
+            state = states[cursor]
+            cursor = (cursor + 1) % len(states)
+            processed += 1
 
-                            next_V[state] = max(Q)
+            S, P1, P2, T = state
+            Q = []
+            for action in range(4):
+                Qa = 0
+                for i, (dx, dy) in enumerate(dirs):
+                    next_S = (min(self.N - 1, max(0, S[0] + dx)), min(self.N - 1, max(0, S[1] + dy)))
 
-            self.V = next_V.copy()
-            
+                    for j, (dp1x, dp1y) in enumerate(dirs):
+                        next_P1 = (min(self.N - 1, max(0, P1[0] + dp1x)), min(self.N - 1, max(0, P1[1] + dp1y)))
+
+                        for k, (dp2x, dp2y) in enumerate(dirs):
+                            next_P2 = (min(self.N - 1, max(0, P2[0] + dp2x)), min(self.N - 1, max(0, P2[1] + dp2y)))
+
+                            next_T = tuple(t for t in T if t != next_S)
+
+                            reward = self.Rs
+                            if next_S in T:
+                                reward += self.Rt
+                            if next_S == next_P1 or next_S == next_P2:
+                                reward += self.Rp
+                            if next_S == self.F:
+                                reward += self.Rf
+
+                            next_state = (next_S, next_P1, next_P2, next_T)
+                            Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
+                Q.append(Qa)
+
+            best = max(Q)
+            delta = max(delta, abs(best - self.V.get(state, 0)))
+            self.V[state] = best
+
