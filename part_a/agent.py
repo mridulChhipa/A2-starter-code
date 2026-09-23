@@ -53,7 +53,7 @@ class Agent:
 
             self.gamma = float(f.readline().strip())
 
-        # Key = (S : tuple(int, int), P1 : tuple(int, int), P2 : tuple(int, int), T : list[tuple(int, int)]) -> Value = double
+        # Key = (S : tuple(int, int), P1 : tuple(int, int), P2 : tuple(int, int), T : tuple(tuple(int, int))) -> Value = double
         self.V = {}
 
 
@@ -148,56 +148,57 @@ class Agent:
         dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
         CHECK_EVERY = 256
 
-        # The state space is far too large for a synchronous sweep to finish
-        # within any realistic budget, so update V in place (asynchronous value
-        # iteration) and resume from where the previous pass stopped. That way
-        # every state we do process is real progress, not work thrown away.
-        cursor = 0
-        delta = 0.0
-        processed = 0
-
+        # Synchronous value iteration: a whole sweep is computed against the
+        # frozen V of the previous iteration and only committed once complete,
+        # so every state is backed up from the same value function.
         while True:
-            if processed % CHECK_EVERY == 0 and monotonic() >= deadline:
+            next_V = self.V.copy()
+            delta = 0.0
+            out_of_time = False
+
+            for count, state in enumerate(states):
+                # Checking the clock every state would dominate the sweep cost.
+                if count % CHECK_EVERY == 0 and monotonic() >= deadline:
+                    out_of_time = True
+                    break
+
+                S, P1, P2, T = state
+                Q = []
+                for action in range(4):
+                    Qa = 0
+                    for i, (dx, dy) in enumerate(dirs):
+                        next_S = (min(self.N - 1, max(0, S[0] + dx)), min(self.N - 1, max(0, S[1] + dy)))
+
+                        for j, (dp1x, dp1y) in enumerate(dirs):
+                            next_P1 = (min(self.N - 1, max(0, P1[0] + dp1x)), min(self.N - 1, max(0, P1[1] + dp1y)))
+
+                            for k, (dp2x, dp2y) in enumerate(dirs):
+                                next_P2 = (min(self.N - 1, max(0, P2[0] + dp2x)), min(self.N - 1, max(0, P2[1] + dp2y)))
+
+                                next_T = tuple(t for t in T if t != next_S)
+
+                                reward = self.Rs
+                                if next_S in T:
+                                    reward += self.Rt
+                                if next_S == next_P1 or next_S == next_P2:
+                                    reward += self.Rp
+                                if next_S == self.F:
+                                    reward += self.Rf
+
+                                next_state = (next_S, next_P1, next_P2, next_T)
+                                Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
+                    Q.append(Qa)
+
+                best = max(Q)
+                delta = max(delta, abs(best - self.V.get(state, 0)))
+                next_V[state] = best
+
+            if out_of_time:
+                # A half-finished sweep mixes backups from two different value
+                # functions, so drop it and keep the last complete V.
                 break
 
-            if cursor == 0:
-                # Starting a fresh pass over the whole state space.
-                if processed > 0 and delta < 1e-6:
-                    break
-                delta = 0.0
+            self.V = next_V
 
-            state = states[cursor]
-            cursor = (cursor + 1) % len(states)
-            processed += 1
-
-            S, P1, P2, T = state
-            Q = []
-            for action in range(4):
-                Qa = 0
-                for i, (dx, dy) in enumerate(dirs):
-                    next_S = (min(self.N - 1, max(0, S[0] + dx)), min(self.N - 1, max(0, S[1] + dy)))
-
-                    for j, (dp1x, dp1y) in enumerate(dirs):
-                        next_P1 = (min(self.N - 1, max(0, P1[0] + dp1x)), min(self.N - 1, max(0, P1[1] + dp1y)))
-
-                        for k, (dp2x, dp2y) in enumerate(dirs):
-                            next_P2 = (min(self.N - 1, max(0, P2[0] + dp2x)), min(self.N - 1, max(0, P2[1] + dp2y)))
-
-                            next_T = tuple(t for t in T if t != next_S)
-
-                            reward = self.Rs
-                            if next_S in T:
-                                reward += self.Rt
-                            if next_S == next_P1 or next_S == next_P2:
-                                reward += self.Rp
-                            if next_S == self.F:
-                                reward += self.Rf
-
-                            next_state = (next_S, next_P1, next_P2, next_T)
-                            Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
-                Q.append(Qa)
-
-            best = max(Q)
-            delta = max(delta, abs(best - self.V.get(state, 0)))
-            self.V[state] = best
-
+            if delta < 1e-6:
+                break
