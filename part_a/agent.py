@@ -1,3 +1,7 @@
+import itertools
+from time import monotonic
+
+
 class Agent:
 
     def __init__(self, layout_file, prob_file):
@@ -19,28 +23,25 @@ class Agent:
         with open(layout_file, 'r') as f:
             self.layout = [line.strip() for line in f.readlines()]
 
-        self.n = len(self.layout)
+        self.N = len(self.layout)
 
-        self.t1 = None
-        self.t2 = None
+        self.treasure_locations = []
+        self.pirate_locations = [None, None]
         for i, row in enumerate(self.layout):
             for j, cell in enumerate(row):
                 if cell == 'F':
-                    self.fort = (i, j)
+                    self.F = (i, j)
                 if cell == 'S':
-                    self.ship = (i, j)
+                    self.S = (i, j)
 
                 if cell == 'T':
-                    if self.t1 is None:
-                        self.t1 = (i, j)
-                    else:
-                        self.t2 = (i, j)
+                    self.treasure_locations.append((i, j))
 
                 if cell == '1':
-                    self.pa = (i, j)
+                    self.pirate_locations[0] = (i, j)
                 if cell == '2':
-                    self.pb = (i, j)
-            
+                    self.pirate_locations[1] = (i, j)
+
 
         with open(prob_file, 'r') as f:
             self.ps = float(f.readline().strip())
@@ -48,134 +49,12 @@ class Agent:
             self.p1 = [float(x) for x in f.readline().strip().split()]
             self.p2 = [float(x) for x in f.readline().strip().split()]
 
-            self.rs, self.rt, self.rf, self.rp = [float(x) for x in f.readline().strip().split()]
+            self.Rs, self.Rt, self.Rf, self.Rp = [float(x) for x in f.readline().strip().split()]
 
             self.gamma = float(f.readline().strip())
 
-        self.V = [[{} for _ in range(self.n)] for _ in range(self.n)]
-
-    def expected_value(self, ship_location, pirate_locations, treasure_locations, action):
-        """
-        Compute the expected value of taking a specific action in the current state.
-
-        Args:
-            ship_location: Tuple (x, y) representing the current location of the ship.
-            pirate_locations: List containing the locations of all pirates.
-            treasure_locations: List containing the locations of all treasures.
-            action: The action to evaluate (0 -> UP, 1 -> DOWN, 2 -> LEFT, 3 -> RIGHT).
-
-        Returns:
-            The expected value of taking the specified action in the current state.
-        """
-
-        x, y = ship_location
-        ev = 0
-
-        for action_taken in range(4): 
-            xp, yp = self.get_position(x, y, action_taken)
-
-            # treasure flags of the next state, a treasure is gone once the ship lands on it
-            t1 = self.t1 in treasure_locations and (xp, yp) != self.t1
-            t2 = self.t2 in treasure_locations and (xp, yp) != self.t2
-
-            for move1_taken in range(4):
-                for move2_taken in range(4):
-                    pirate_actions = [move1_taken, move2_taken]
-                    new_pirate_locations = self.get_pirate_positions(pirate_locations, pirate_actions)
-
-                    reward = self.get_reward((xp, yp), new_pirate_locations, treasure_locations)
-
-                    p = 1.0
-                    if action_taken == action:
-                        p *= self.ps
-                    else:
-                        p *= (1 - self.ps) / 3
-
-                    p *= self.p1[move1_taken] * self.p2[move2_taken]
-
-                    # hitting a pirate or reaching the fort ends the episode, so no future value
-                    if (xp, yp) in new_pirate_locations or (xp, yp) == self.fort:
-                        ev += p * reward
-                    else:
-                        ev += p * (reward + self.gamma * self.V[xp][yp].get((new_pirate_locations[0], new_pirate_locations[1], t1, t2), 0))
-
-        return ev
-
-    def get_position(self, x, y, action):
-        """
-        Get the new position after taking an action from the current position.
-
-        Args:
-            x: Current x-coordinate.
-            y: Current y-coordinate.
-            action: The action to take (0 -> UP, 1 -> DOWN, 2 -> LEFT, 3 -> RIGHT).
-        
-        Returns:
-            A tuple (new_x, new_y) representing the new position after taking the action.
-        """
-
-        # Give the new position based on the action taken and ensure it is within the grid boundaries
-        if action == 0:  # UP
-            new_x, new_y = min(self.n - 1, x + 1), y
-        elif action == 1:  # DOWN
-            new_x, new_y = max(0, x - 1), y
-        elif action == 2:  # LEFT
-            new_x, new_y = x, max(0, y - 1)
-        else:  # RIGHT
-            new_x, new_y = x, min(self.n - 1, y + 1)
-
-        # land blocks the ship, so it stays in its current cell
-        if self.layout[new_x][new_y] == 'L':
-            return x, y
-
-        return new_x, new_y
-
-    def get_pirate_positions(self, pirate_positions, actions):
-        """
-        Get the new position after taking an action from the current position.
-
-        Args:
-            pirate_positions: List of tuples representing the current positions of the pirates.
-            actions: List of actions to take (0 -> UP, 1 -> DOWN, 2 -> LEFT, 3 -> RIGHT).
-        
-        Returns:
-            A list of tuples (new_x, new_y) representing the new positions of the pirates after taking the action.
-        """
-
-        new_positions = []
-        for i, (x, y) in enumerate(pirate_positions):
-            action = actions[i]
-            new_x, new_y = self.get_position(x, y, action)
-            if (self.layout[new_x][new_y] != '!' and self.layout[new_x][new_y] != str(i + 1)):
-                new_positions.append((x, y))  
-            else:
-                new_positions.append((new_x, new_y))
-
-        return new_positions
-
-
-    def get_reward(self, position, pirate_locations, treasure_locations):
-        """
-        Compute the reward for a given position.
-
-        Args:
-            position: Tuple (x, y) representing the position to evaluate.
-            pirate_locations: List containing the locations of all pirates.
-            treasure_locations: List containing the locations of all treasures.
-
-        Returns:
-            The reward for the given position based on the environment's rules.
-        """
-
-        reward = self.rs
-        if position in pirate_locations:
-            reward += self.rp
-        if position in treasure_locations:
-            reward += self.rt
-        if position == self.fort:
-            reward += self.rf
-
-        return reward
+        # Key = (S : tuple(int, int), P1 : tuple(int, int), P2 : tuple(int, int), T : tuple(tuple(int, int))) -> Value = double
+        self.V = {}
 
 
     def get_action(self, ship_location, pirate_locations, treasure_locations) -> int:
@@ -205,14 +84,37 @@ class Agent:
             `learn_policy()` has been executed.
         """
 
-        # Evaluate the current state for each possible action and select the best one based on the learned policy.
-        Q_values = []
-        for action in range(4):
-            expected_value = self.expected_value(ship_location, pirate_locations, treasure_locations, action)
-            Q_values.append(expected_value)
+        # TODO
 
-        # Select the action with the highest expected value
-        return Q_values.index(max(Q_values))
+        Q = []
+        dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
+        for action in range(4):
+            Qa = 0
+            for i, (dx, dy) in enumerate(dirs):
+                next_S = (min(self.N - 1, max(0, ship_location[0] + dx)), min(self.N - 1, max(0, ship_location[1] + dy)))
+
+                for j, (dp1x, dp1y) in enumerate(dirs):
+                    next_P1 = (min(self.N - 1, max(0, pirate_locations[0][0] + dp1x)), min(self.N - 1, max(0, pirate_locations[0][1] + dp1y)))
+
+                    for k, (dp2x, dp2y) in enumerate(dirs):
+                        next_P2 = (min(self.N - 1, max(0, pirate_locations[1][0] + dp2x)), min(self.N - 1, max(0, pirate_locations[1][1] + dp2y)))
+
+                        next_T = tuple(t for t in treasure_locations if t != next_S)
+
+                        reward = self.Rs
+                        if next_S in treasure_locations:
+                            reward += self.Rt
+                        if next_S == next_P1 or next_S == next_P2:
+                            reward += self.Rp
+                        if next_S == self.F:
+                            reward += self.Rf
+
+
+                        next_state = (next_S, next_P1, next_P2, next_T)
+                        Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
+            Q.append(Qa)
+
+        return Q.index(max(Q))
 
 
     def learn_policy(self, time):
@@ -229,6 +131,74 @@ class Agent:
             None
         """
 
-        
+        # TODO
 
-        
+        # Leave a small margin so we return before the budget is actually spent.
+        deadline = monotonic() + 0.95 * time
+
+        cells = [(i, j) for i in range(self.N) for j in range(self.N)]
+        treasure_sets = [subset for r in range(len(self.treasure_locations) + 1)
+                         for subset in itertools.combinations(self.treasure_locations, r)]
+        states = [(S, P1, P2, T)
+                  for S in cells
+                  for P1 in cells
+                  for P2 in cells
+                  for T in treasure_sets]
+
+        dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
+        CHECK_EVERY = 256
+
+        # Synchronous value iteration: a whole sweep is computed against the
+        # frozen V of the previous iteration and only committed once complete,
+        # so every state is backed up from the same value function.
+        while True:
+            next_V = self.V.copy()
+            delta = 0.0
+            out_of_time = False
+
+            for count, state in enumerate(states):
+                # Checking the clock every state would dominate the sweep cost.
+                if count % CHECK_EVERY == 0 and monotonic() >= deadline:
+                    out_of_time = True
+                    break
+
+                S, P1, P2, T = state
+                Q = []
+                for action in range(4):
+                    Qa = 0
+                    for i, (dx, dy) in enumerate(dirs):
+                        next_S = (min(self.N - 1, max(0, S[0] + dx)), min(self.N - 1, max(0, S[1] + dy)))
+
+                        for j, (dp1x, dp1y) in enumerate(dirs):
+                            next_P1 = (min(self.N - 1, max(0, P1[0] + dp1x)), min(self.N - 1, max(0, P1[1] + dp1y)))
+
+                            for k, (dp2x, dp2y) in enumerate(dirs):
+                                next_P2 = (min(self.N - 1, max(0, P2[0] + dp2x)), min(self.N - 1, max(0, P2[1] + dp2y)))
+
+                                next_T = tuple(t for t in T if t != next_S)
+
+                                reward = self.Rs
+                                if next_S in T:
+                                    reward += self.Rt
+                                if next_S == next_P1 or next_S == next_P2:
+                                    reward += self.Rp
+                                if next_S == self.F:
+                                    reward += self.Rf
+
+                                next_state = (next_S, next_P1, next_P2, next_T)
+                                Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
+                    Q.append(Qa)
+
+                best = max(Q)
+                delta = max(delta, abs(best - self.V.get(state, 0)))
+                next_V[state] = best
+
+            if out_of_time:
+                # A half-finished sweep mixes backups from two different value
+                # functions, so drop it and keep the last complete V.
+                break
+
+            self.V = next_V
+
+            if delta < 1e-6:
+                break
