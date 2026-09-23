@@ -1,4 +1,5 @@
 import itertools
+from collections import deque
 from time import monotonic
 
 
@@ -92,6 +93,19 @@ class Agent:
                 if 0 <= nx < self.N and 0 <= ny < self.N and self.layout[nx][ny] in self.pirate_cells and (nx, ny) not in visited:
                     queue.append((nx, ny))
 
+    def distances(self, sources):
+        """Return the fewest ship moves from each reachable cell to the nearest cell in sources."""
+        dist = {s: 0 for s in sources}
+        queue = deque(sources)
+        while queue:
+            cx, cy = queue.popleft()
+            for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                nx, ny = cx + dx, cy + dy
+                if 0 <= nx < self.N and 0 <= ny < self.N and self.layout[nx][ny] in self.ship_cells and (nx, ny) not in dist:
+                    dist[(nx, ny)] = dist[(cx, cy)] + 1
+                    queue.append((nx, ny))
+        return dist
+
     def step(self, pos, d, allowed):
         x, y = pos[0] + d[0], pos[1] + d[1]
         if 0 <= x < self.N and 0 <= y < self.N and self.layout[x][y] in allowed:
@@ -182,14 +196,19 @@ class Agent:
         # Leave a small margin so we return before the budget is actually spent.
         deadline = monotonic() + 0.95 * time
 
-        cells = [(i, j) for i in range(self.N) for j in range(self.N)]
+        # Only cells the ship can actually reach from its start; this drops land and any sealed-off sea.
+        cells = list(self.distances([self.S]))
         treasure_sets = [subset for r in range(len(self.treasure_locations) + 1)
                          for subset in itertools.combinations(self.treasure_locations, r)]
+
         states = [(S, P1, P2, T)
-                  for S in cells
-                  for P1 in self.regions[0]
-                  for P2 in self.regions[1]
-                  for T in treasure_sets]
+                  for S in cells if S != self.F
+                  for P1 in self.regions[0] if P1 != S
+                  for P2 in self.regions[1] if P2 != S
+                  for T in treasure_sets if S not in T]
+
+        goal_dist = {T: self.distances([self.F, *T]) for T in treasure_sets}
+        states.sort(key=lambda s: goal_dist[s[3]].get(s[0], self.N * self.N))
 
         CHECK_EVERY = 256
 
