@@ -98,6 +98,42 @@ class Agent:
             return (x, y)
         return (pos[0], pos[1])
 
+    def q_values(self, S, P1, P2, T):
+        """Return the Q-value of each action (UP, DOWN, LEFT, RIGHT) in state (S, P1, P2, T) under self.V."""
+        Q = []
+        dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
+        for action in range(4):
+            Qa = 0
+            for i, ds in enumerate(dirs):
+                next_S = self.step(S, ds, self.ship_cells)
+
+                for j, dp1 in enumerate(dirs):
+                    next_P1 = self.step(P1, dp1, self.pirate_cells)
+
+                    for k, dp2 in enumerate(dirs):
+                        next_P2 = self.step(P2, dp2, self.pirate_cells)
+
+                        next_T = tuple(t for t in T if t != next_S)
+
+                        reward = self.Rs
+                        terminal = False
+                        if next_S in T:
+                            reward += self.Rt
+                        if next_S == next_P1 or next_S == next_P2:
+                            reward += self.Rp
+                            terminal = True
+                        if next_S == self.F:
+                            reward += self.Rf
+                            terminal = True
+
+                        # The episode ends at the fort or on a pirate, so there is no future value.
+                        next_state = (next_S, next_P1, next_P2, next_T)
+                        future = 0 if terminal else self.V.get(next_state, 0) * self.gamma
+                        Qa += (future + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[j] * self.p2[k]
+            Q.append(Qa)
+
+        return Q
+
     def get_action(self, ship_location, pirate_locations, treasure_locations) -> int:
         """
         Choose an action for the current state.
@@ -125,38 +161,7 @@ class Agent:
             `learn_policy()` has been executed.
         """
 
-        Q = []
-        dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
-        for action in range(4):
-            Qa = 0
-            for i, ds in enumerate(dirs):
-                next_S = self.step(ship_location, ds, self.ship_cells)
-
-                for j, dp1 in enumerate(dirs):
-                    next_P1 = self.step(pirate_locations[0], dp1, self.pirate_cells)
-
-                    for k, dp2 in enumerate(dirs):
-                        next_P2 = self.step(pirate_locations[1], dp2, self.pirate_cells)
-
-                        next_T = tuple(t for t in treasure_locations if t != next_S)
-
-                        reward = self.Rs
-                        terminal = False
-                        if next_S in treasure_locations:
-                            reward += self.Rt
-                        if next_S == next_P1 or next_S == next_P2:
-                            reward += self.Rp
-                            terminal = True
-                        if next_S == self.F:
-                            reward += self.Rf
-                            terminal = True
-
-                        # The episode ends at the fort or on a pirate, so there is no future value.
-                        next_state = (next_S, next_P1, next_P2, next_T)
-                        future = 0 if terminal else self.V.get(next_state, 0) * self.gamma
-                        Qa += (future + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[j] * self.p2[k]
-            Q.append(Qa)
-
+        Q = self.q_values(ship_location, pirate_locations[0], pirate_locations[1], tuple(treasure_locations))
         return Q.index(max(Q))
 
 
@@ -186,7 +191,6 @@ class Agent:
                   for P2 in self.regions[1]
                   for T in treasure_sets]
 
-        dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
         CHECK_EVERY = 256
 
         while True:
@@ -195,40 +199,8 @@ class Agent:
             for count, state in enumerate(states):
                 if count % CHECK_EVERY == 0 and monotonic() >= deadline:
                     return
-                
-                S, P1, P2, T = state
-                Q = []
-                for action in range(4):
-                    Qa = 0
-                    for i, ds in enumerate(dirs):
-                        next_S = self.step(S, ds, self.ship_cells)
 
-                        for j, dp1 in enumerate(dirs):
-                            next_P1 = self.step(P1, dp1, self.pirate_cells)
-
-                            for k, dp2 in enumerate(dirs):
-                                next_P2 = self.step(P2, dp2, self.pirate_cells)
-
-                                next_T = tuple(t for t in T if t != next_S)
-
-                                reward = self.Rs
-                                terminal = False
-                                if next_S in T:
-                                    reward += self.Rt
-                                if next_S == next_P1 or next_S == next_P2:
-                                    reward += self.Rp
-                                    terminal = True
-                                if next_S == self.F:
-                                    reward += self.Rf
-                                    terminal = True
-
-                                # The episode ends at the fort or on a pirate, so there is no future value.
-                                next_state = (next_S, next_P1, next_P2, next_T)
-                                future = 0 if terminal else self.V.get(next_state, 0) * self.gamma
-                                Qa += (future + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[j] * self.p2[k]
-                    Q.append(Qa)
-
-                best = max(Q)
+                best = max(self.q_values(*state))
                 delta = max(delta, abs(best - self.V.get(state, 0)))
                 self.V[state] = best
 
