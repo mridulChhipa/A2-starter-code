@@ -26,7 +26,7 @@ class Agent:
         self.N = len(self.layout)
 
         self.treasure_locations = []
-        self.pirate_locations = [None, None]
+        self.pirate_locations = [(-1, -1), (-1, -1)]
         for i, row in enumerate(self.layout):
             for j, cell in enumerate(row):
                 if cell == 'F':
@@ -42,6 +42,16 @@ class Agent:
                 if cell == '2':
                     self.pirate_locations[1] = (i, j)
 
+        # The ship is blocked only by land. Pirate regions are assumed to be disjoint and
+        # non-adjacent, so any '1', '2' or '!' cell next to a pirate is in its own region.
+        self.ship_cells = set('SWTF12!')
+        self.pirate_cells = set('12!')
+
+        self.regions = [[], []]
+
+        self.bfs(self.pirate_locations[0][0], self.pirate_locations[0][1], self.regions[0])
+        self.bfs(self.pirate_locations[1][0], self.pirate_locations[1][1], self.regions[1])
+
 
         with open(prob_file, 'r') as f:
             self.ps = float(f.readline().strip())
@@ -56,11 +66,31 @@ class Agent:
         # Key = (S : tuple(int, int), P1 : tuple(int, int), P2 : tuple(int, int), T : tuple(tuple(int, int))) -> Value = double
         self.V = {}
 
-        # The ship is blocked only by land. Pirate regions are assumed to be disjoint and
-        # non-adjacent, so any '1', '2' or '!' cell next to a pirate is in its own region.
-        self.ship_cells = set('SWTF12!')
-        self.pirate_cells = set('12!')
+    def bfs(self, x, y, region):
+        """
+        Perform a breadth-first search to identify the region of the pirate.
 
+        Args:
+            x: The x-coordinate of the pirate's location.
+            y: The y-coordinate of the pirate's location.
+            region: A set to store the cells in the pirate's region.
+
+        Returns:
+            None
+        """
+
+        visited = set()
+        queue = [(x, y)]
+        while queue:
+            cx, cy = queue.pop(0)
+            if (cx, cy) in visited:
+                continue
+            visited.add((cx, cy))
+            region.append((cx, cy))
+            for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                nx, ny = cx + dx, cy + dy
+                if 0 <= nx < self.N and 0 <= ny < self.N and self.layout[nx][ny] in self.pirate_cells and (nx, ny) not in visited:
+                    queue.append((nx, ny))
 
     def step(self, pos, d, allowed):
         x, y = pos[0] + d[0], pos[1] + d[1]
@@ -94,8 +124,6 @@ class Agent:
             This function may be called multiple times after
             `learn_policy()` has been executed.
         """
-
-        # TODO
 
         Q = []
         dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
@@ -146,8 +174,6 @@ class Agent:
             None
         """
 
-        # TODO
-
         # Leave a small margin so we return before the budget is actually spent.
         deadline = monotonic() + 0.95 * time
 
@@ -156,8 +182,8 @@ class Agent:
                          for subset in itertools.combinations(self.treasure_locations, r)]
         states = [(S, P1, P2, T)
                   for S in cells
-                  for P1 in cells
-                  for P2 in cells
+                  for P1 in self.regions[0]
+                  for P2 in self.regions[1]
                   for T in treasure_sets]
 
         dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
