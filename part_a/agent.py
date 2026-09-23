@@ -56,6 +56,17 @@ class Agent:
         # Key = (S : tuple(int, int), P1 : tuple(int, int), P2 : tuple(int, int), T : tuple(tuple(int, int))) -> Value = double
         self.V = {}
 
+        # The ship is blocked only by land. Pirate regions are assumed to be disjoint and
+        # non-adjacent, so any '1', '2' or '!' cell next to a pirate is in its own region.
+        self.ship_cells = set('SWTF12!')
+        self.pirate_cells = set('12!')
+
+
+    def step(self, pos, d, allowed):
+        x, y = pos[0] + d[0], pos[1] + d[1]
+        if 0 <= x < self.N and 0 <= y < self.N and self.layout[x][y] in allowed:
+            return (x, y)
+        return (pos[0], pos[1])
 
     def get_action(self, ship_location, pirate_locations, treasure_locations) -> int:
         """
@@ -90,28 +101,32 @@ class Agent:
         dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
         for action in range(4):
             Qa = 0
-            for i, (dx, dy) in enumerate(dirs):
-                next_S = (min(self.N - 1, max(0, ship_location[0] + dx)), min(self.N - 1, max(0, ship_location[1] + dy)))
+            for i, ds in enumerate(dirs):
+                next_S = self.step(ship_location, ds, self.ship_cells)
 
-                for j, (dp1x, dp1y) in enumerate(dirs):
-                    next_P1 = (min(self.N - 1, max(0, pirate_locations[0][0] + dp1x)), min(self.N - 1, max(0, pirate_locations[0][1] + dp1y)))
+                for j, dp1 in enumerate(dirs):
+                    next_P1 = self.step(pirate_locations[0], dp1, self.pirate_cells)
 
-                    for k, (dp2x, dp2y) in enumerate(dirs):
-                        next_P2 = (min(self.N - 1, max(0, pirate_locations[1][0] + dp2x)), min(self.N - 1, max(0, pirate_locations[1][1] + dp2y)))
+                    for k, dp2 in enumerate(dirs):
+                        next_P2 = self.step(pirate_locations[1], dp2, self.pirate_cells)
 
                         next_T = tuple(t for t in treasure_locations if t != next_S)
 
                         reward = self.Rs
+                        terminal = False
                         if next_S in treasure_locations:
                             reward += self.Rt
                         if next_S == next_P1 or next_S == next_P2:
                             reward += self.Rp
+                            terminal = True
                         if next_S == self.F:
                             reward += self.Rf
+                            terminal = True
 
-
+                        # The episode ends at the fort or on a pirate, so there is no future value.
                         next_state = (next_S, next_P1, next_P2, next_T)
-                        Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
+                        future = 0 if terminal else self.V.get(next_state, 0) * self.gamma
+                        Qa += (future + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[j] * self.p2[k]
             Q.append(Qa)
 
         return Q.index(max(Q))
@@ -166,27 +181,32 @@ class Agent:
                 Q = []
                 for action in range(4):
                     Qa = 0
-                    for i, (dx, dy) in enumerate(dirs):
-                        next_S = (min(self.N - 1, max(0, S[0] + dx)), min(self.N - 1, max(0, S[1] + dy)))
+                    for i, ds in enumerate(dirs):
+                        next_S = self.step(S, ds, self.ship_cells)
 
-                        for j, (dp1x, dp1y) in enumerate(dirs):
-                            next_P1 = (min(self.N - 1, max(0, P1[0] + dp1x)), min(self.N - 1, max(0, P1[1] + dp1y)))
+                        for j, dp1 in enumerate(dirs):
+                            next_P1 = self.step(P1, dp1, self.pirate_cells)
 
-                            for k, (dp2x, dp2y) in enumerate(dirs):
-                                next_P2 = (min(self.N - 1, max(0, P2[0] + dp2x)), min(self.N - 1, max(0, P2[1] + dp2y)))
+                            for k, dp2 in enumerate(dirs):
+                                next_P2 = self.step(P2, dp2, self.pirate_cells)
 
                                 next_T = tuple(t for t in T if t != next_S)
 
                                 reward = self.Rs
+                                terminal = False
                                 if next_S in T:
                                     reward += self.Rt
                                 if next_S == next_P1 or next_S == next_P2:
                                     reward += self.Rp
+                                    terminal = True
                                 if next_S == self.F:
                                     reward += self.Rf
+                                    terminal = True
 
+                                # The episode ends at the fort or on a pirate, so there is no future value.
                                 next_state = (next_S, next_P1, next_P2, next_T)
-                                Qa += (self.V.get(next_state, 0) * self.gamma + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[i] * self.p2[j]
+                                future = 0 if terminal else self.V.get(next_state, 0) * self.gamma
+                                Qa += (future + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[j] * self.p2[k]
                     Q.append(Qa)
 
                 best = max(Q)

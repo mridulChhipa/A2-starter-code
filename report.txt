@@ -1,0 +1,43 @@
+<Name> (<Entry Number>)
+
+Part A: Treasure Hunt
+
+MDP formulation
+- State: (S, P1, P2, T), where S is the ship's cell, P1 and P2 are the pirates' cells, and T is the tuple
+  of treasures not yet collected (any subset of the two treasures from the layout).
+- Actions: UP, DOWN, LEFT, RIGHT. UP moves from (i, j) to (i+1, j).
+- Transitions: the ship's chosen action is executed with probability p_s, and each of the other three
+  with probability (1 - p_s)/3. Each pirate independently picks a direction with its own probabilities.
+  The probability of a joint outcome is the product of the ship's, Pirate 1's and Pirate 2's
+  probabilities. A move that would leave the grid, or enter a cell the mover may not occupy, leaves that
+  mover where it is.
+- Rewards: R_s every step, plus R_t when the ship enters a cell with an uncollected treasure (which is
+  then removed from T), plus R_f when it enters the fort, plus R_p when its new cell matches a pirate's
+  new cell.
+- Termination: reaching the fort or colliding with a pirate ends the episode, so these transitions get
+  no future value (the value of the terminal state is 0).
+
+Algorithm
+- Synchronous value iteration over the full state space. Each sweep computes the Bellman optimality
+  backup for every state from the value function of the previous sweep, and the new values replace
+  the old ones only when the sweep is complete.
+- Iteration stops when the largest change in a sweep is below 1e-6, or when 95% of the time budget has
+  been used. If time runs out during a sweep, that partial sweep is discarded so the stored value
+  function always comes from complete sweeps.
+- The policy is greedy: get_action does a one-step lookahead with the learned values and returns the
+  action with the highest expected value.
+
+Assumptions on the layout
+1. The two pirate regions are disjoint (as stated in the problem) and, in addition, we assume they are
+   not adjacent, meaning no cell of one region shares an edge with a cell of the other. Under this
+   assumption, a pirate's valid moves are exactly the neighbouring cells marked '1', '2' or '!', and a
+   pirate can never enter the other pirate's region. If this assumption is relaxed, the check would be
+   replaced by precomputed per-pirate regions, found with a flood fill from each pirate's start cell.
+2. No treasure, fort or ship start cell lies inside a pirate region, so every region cell appears as
+   '!' or as the pirate's start symbol in the layout.
+3. The ship is blocked only by land ('L') and the grid boundary. Cells marked '!', '1' or '2' are sea
+   and the ship can enter them; entering a cell the pirate occupies at that moment is a collision.
+
+Part B: Highway
+
+<To be written.>
