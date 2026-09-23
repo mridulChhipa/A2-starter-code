@@ -163,20 +163,13 @@ class Agent:
         dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
         CHECK_EVERY = 256
 
-        # Synchronous value iteration: a whole sweep is computed against the
-        # frozen V of the previous iteration and only committed once complete,
-        # so every state is backed up from the same value function.
         while True:
-            next_V = self.V.copy()
             delta = 0.0
-            out_of_time = False
 
             for count, state in enumerate(states):
-                # Checking the clock every state would dominate the sweep cost.
                 if count % CHECK_EVERY == 0 and monotonic() >= deadline:
-                    out_of_time = True
-                    break
-
+                    return
+                
                 S, P1, P2, T = state
                 Q = []
                 for action in range(4):
@@ -211,14 +204,7 @@ class Agent:
 
                 best = max(Q)
                 delta = max(delta, abs(best - self.V.get(state, 0)))
-                next_V[state] = best
-
-            if out_of_time:
-                # A half-finished sweep mixes backups from two different value
-                # functions, so drop it and keep the last complete V.
-                break
-
-            self.V = next_V
+                self.V[state] = best
 
             if delta < 1e-6:
                 break
