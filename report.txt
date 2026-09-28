@@ -41,3 +41,9 @@ Assumptions on the layout
 Part B: Highway
 
 <To be written.>
+
+| eps_min | Mean score | Per run                |
+|---------|------------|------------------------|
+| 0.05    | 3.13       | 2.84, 3.03, 3.39, 3.24 |
+| 0.15    | 3.31       | 3.13, 3.00, 3.59, 3.54 |
+   0.15 was slightly better on average, so I left your value unchanged. The two ranges overlap, so the difference is small. It may also change with the T you're graded on, since longer training gives the lower floor more time to benefit from less exploration.
