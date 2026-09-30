@@ -250,7 +250,10 @@ The `group.txt` should include the entry numbers of all the group members (one p
 
 * Both Part A and Part B will primarily be evaluated based on the discounted cumulative reward achieved by the learned policy after being allowed to learn for the specified time. The primary objective is to maximize the quality of the learned policy rather than minimize training time.
 * Approximately 80% of the score will be determined by comparing the performance of your algorithm in relation to internal TA baselines. The remaining 20% of the score will be based on how efficiently your algorithm learns when allowed less time budget.
-* For Part A, the grid size may be as large as $30 \times 30$. For evaluation with internal baselines in Part A, the maximum training time for an instance with $N=30$ will be approximately 15 minutes. The TA baseline got a score of ~8 with a time budget of 60 seconds on test case 1 and got a score ~4.8 with a time budget of 900 seconds on test case 2. For Part B, the maximum training time will also be approximately 4 minutes. The TA baseline got a score of ~5.0 in part B.
+* For Part A, the grid size may be as large as $30 \times 30$. For evaluation with internal baselines in Part A, the maximum training time for an instance with $N=30$ will be approximately 15 minutes. For Part B, the maximum training time will also be approximately 4 minutes. The current baselines are:
+  * Part A, test case 1: time 60 seconds, score ~6.0
+  * Part A, test case 2: time 900 seconds, score ~1.7
+  * Part B: time 240 seconds, score ~6
 
 ### 3.5 Implementation Guidelines and Hints
 
