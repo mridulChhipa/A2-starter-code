@@ -1,6 +1,7 @@
-import itertools
 from collections import deque
 from time import monotonic
+
+import numpy as np
 
 
 class Agent:
@@ -43,8 +44,6 @@ class Agent:
                 if cell == '2':
                     self.pirate_locations[1] = (i, j)
 
-        # The ship is blocked only by land. Pirate regions are assumed to be disjoint and
-        # non-adjacent, so any '1', '2' or '!' cell next to a pirate is in its own region.
         self.ship_cells = set('SWTF12!')
         self.pirate_cells = set('12!')
 
@@ -52,7 +51,6 @@ class Agent:
 
         self.bfs(self.pirate_locations[0][0], self.pirate_locations[0][1], self.regions[0])
         self.bfs(self.pirate_locations[1][0], self.pirate_locations[1][1], self.regions[1])
-
 
         with open(prob_file, 'r') as f:
             self.ps = float(f.readline().strip())
@@ -64,8 +62,14 @@ class Agent:
 
             self.gamma = float(f.readline().strip())
 
-        # Key = (S : tuple(int, int), P1 : tuple(int, int), P2 : tuple(int, int), T : tuple(tuple(int, int))) -> Value = double
-        self.V = {}
+        self.dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
+
+        self.cells = list(self.distances([self.S]))
+        self.cell_idx = {c: i for i, c in enumerate(self.cells)}
+        self.region_idx = [{c: i for i, c in enumerate(r)} for r in self.regions]
+        self.treasure_bit = {t: 1 << i for i, t in enumerate(self.treasure_locations)}
+
+        self.build_model()
 
     def bfs(self, x, y, region):
         """
@@ -74,23 +78,21 @@ class Agent:
         Args:
             x: The x-coordinate of the pirate's location.
             y: The y-coordinate of the pirate's location.
-            region: A set to store the cells in the pirate's region.
+            region: A list to store the cells in the pirate's region.
 
         Returns:
             None
         """
 
-        visited = set()
-        queue = [(x, y)]
+        visited = {(x, y)}
+        queue = deque([(x, y)])
         while queue:
-            cx, cy = queue.pop(0)
-            if (cx, cy) in visited:
-                continue
-            visited.add((cx, cy))
+            cx, cy = queue.popleft()
             region.append((cx, cy))
             for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
                 nx, ny = cx + dx, cy + dy
                 if 0 <= nx < self.N and 0 <= ny < self.N and self.layout[nx][ny] in self.pirate_cells and (nx, ny) not in visited:
+                    visited.add((nx, ny))
                     queue.append((nx, ny))
 
     def distances(self, sources):
@@ -110,43 +112,62 @@ class Agent:
         x, y = pos[0] + d[0], pos[1] + d[1]
         if 0 <= x < self.N and 0 <= y < self.N and self.layout[x][y] in allowed:
             return (x, y)
-        return (pos[0], pos[1])
+        return pos
 
-    def q_values(self, S, P1, P2, T):
-        """Return the Q-value of each action (UP, DOWN, LEFT, RIGHT) in state (S, P1, P2, T) under self.V."""
-        Q = []
-        dirs = [(1, 0), (-1, 0), (0, -1), (0, 1)]
-        for action in range(4):
-            Qa = 0
-            for i, ds in enumerate(dirs):
-                next_S = self.step(S, ds, self.ship_cells)
+    def pirate_matrix(self, region, index, probs):
+        M = np.zeros((len(region), len(region)))
+        for i, p in enumerate(region):
+            for d, pr in zip(self.dirs, probs):
+                M[i, index[self.step(p, d, self.pirate_cells)]] += pr
+        return M
 
-                for j, dp1 in enumerate(dirs):
-                    next_P1 = self.step(P1, dp1, self.pirate_cells)
+    def build_model(self):
+        nS = len(self.cells)
+        nT = 1 << len(self.treasure_locations)
 
-                    for k, dp2 in enumerate(dirs):
-                        next_P2 = self.step(P2, dp2, self.pirate_cells)
+        self.nxt = np.array([[self.cell_idx[self.step(c, d, self.ship_cells)] for d in self.dirs] for c in self.cells])
 
-                        next_T = tuple(t for t in T if t != next_S)
+        self.M1 = self.pirate_matrix(self.regions[0], self.region_idx[0], self.p1)
+        self.M2T = self.pirate_matrix(self.regions[1], self.region_idx[1], self.p2).T.copy()
 
-                        reward = self.Rs
-                        terminal = False
-                        if next_S in T:
-                            reward += self.Rt
-                        if next_S == next_P1 or next_S == next_P2:
-                            reward += self.Rp
-                            terminal = True
-                        if next_S == self.F:
-                            reward += self.Rf
-                            terminal = True
+        bits = np.array([self.treasure_bit.get(c, 0) for c in self.cells])
+        t = np.arange(nT)[:, None]
+        self.tnext = t & ~bits[None, :]
+        gain = np.where((t & bits[None, :]) != 0, self.Rt, 0.0)
 
-                        # The episode ends at the fort or on a pirate, so there is no future value.
-                        next_state = (next_S, next_P1, next_P2, next_T)
-                        future = 0 if terminal else self.V.get(next_state, 0) * self.gamma
-                        Qa += (future + reward) * (self.ps if i == action else (1.0 - self.ps) / 3) * self.p1[j] * self.p2[k]
-            Q.append(Qa)
+        sid = np.array([x * self.N + y for x, y in self.cells])
+        r1 = np.array([x * self.N + y for x, y in self.regions[0]])
+        r2 = np.array([x * self.N + y for x, y in self.regions[1]])
+        caught = (sid[:, None, None] == r1[None, :, None]) | (sid[:, None, None] == r2[None, None, :])
 
-        return Q
+        fort = np.zeros(nS, dtype=bool)
+        if self.F in self.cell_idx:
+            fort[self.cell_idx[self.F]] = True
+        fort = np.broadcast_to(fort[:, None, None], caught.shape)
+
+        alive = ~caught & ~fort
+        self.keep = self.gamma * alive
+        self.const = self.Rs + np.where(caught, self.Rp, np.where(fort, self.Rf, 0.0))[None] + gain[:, :, None, None] * alive[None]
+        self.sgrid = np.arange(nS)[None, :]
+
+        self.V = np.zeros((nT, nS, len(self.regions[0]), len(self.regions[1])))
+
+    def ship_outcomes(self, V):
+        U = V[self.tnext, self.sgrid] * self.keep + self.const
+        E = np.matmul(self.M1, U) @ self.M2T
+        return E[:, self.nxt]
+
+    def backup(self, V):
+        G = self.ship_outcomes(V)
+        spread = (1.0 - self.ps) / 3
+        edge = self.ps - spread
+        best = G.max(axis=2) if edge >= 0 else G.min(axis=2)
+        return spread * G.sum(axis=2) + edge * best
+
+    def extract_policy(self):
+        G = self.ship_outcomes(self.V)
+        pick = G.argmax(axis=2) if self.ps >= 0.25 else G.argmin(axis=2)
+        self.pi = pick.astype(np.int8)
 
     def get_action(self, ship_location, pirate_locations, treasure_locations) -> int:
         """
@@ -175,9 +196,13 @@ class Agent:
             `learn_policy()` has been executed.
         """
 
-        Q = self.q_values(ship_location, pirate_locations[0], pirate_locations[1], tuple(treasure_locations))
-        return Q.index(max(Q))
-
+        t = 0
+        for loc in treasure_locations:
+            t |= self.treasure_bit[tuple(loc)]
+        s = self.cell_idx[tuple(ship_location)]
+        p1 = self.region_idx[0][tuple(pirate_locations[0])]
+        p2 = self.region_idx[1][tuple(pirate_locations[1])]
+        return int(self.pi[t, s, p1, p2])
 
     def learn_policy(self, time):
         """
@@ -193,35 +218,21 @@ class Agent:
             None
         """
 
-        # Leave a small margin so we return before the budget is actually spent.
-        deadline = monotonic() + 0.95 * time
-
-        # Only cells the ship can actually reach from its start; this drops land and any sealed-off sea.
-        cells = list(self.distances([self.S]))
-        treasure_sets = [subset for r in range(len(self.treasure_locations) + 1)
-                         for subset in itertools.combinations(self.treasure_locations, r)]
-
-        states = [(S, P1, P2, T)
-                  for S in cells if S != self.F
-                  for P1 in self.regions[0] if P1 != S
-                  for P2 in self.regions[1] if P2 != S
-                  for T in treasure_sets if S not in T]
-
-        goal_dist = {T: self.distances([self.F, *T]) for T in treasure_sets}
-        states.sort(key=lambda s: goal_dist[s[3]].get(s[0], self.N * self.N))
-
-        CHECK_EVERY = 256
+        start = monotonic()
+        deadline = start + 0.9 * time
+        sweep = 0.0
 
         while True:
-            delta = 0.0
-
-            for count, state in enumerate(states):
-                if count % CHECK_EVERY == 0 and monotonic() >= deadline:
-                    return
-
-                best = max(self.q_values(*state))
-                delta = max(delta, abs(best - self.V.get(state, 0)))
-                self.V[state] = best
-
-            if delta < 1e-6:
+            begin = monotonic()
+            if begin + 2 * sweep >= deadline:
                 break
+
+            V = self.backup(self.V)
+            delta = np.abs(V - self.V).max()
+            self.V = V
+            sweep = monotonic() - begin
+
+            if delta < 1e-7:
+                break
+
+        self.extract_policy()
