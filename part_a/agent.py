@@ -125,20 +125,27 @@ class Agent:
         nS = len(self.cells)
         nT = 1 << len(self.treasure_locations)
 
-        self.nxt = np.array([[self.cell_idx[self.step(c, d, self.ship_cells)] for d in self.dirs] for c in self.cells])
+        self.nxt = np.array([
+            [self.cell_idx[self.step(c, d, self.ship_cells)] for d in self.dirs]
+            for c in self.cells
+        ])
 
         self.M1 = self.pirate_matrix(self.regions[0], self.region_idx[0], self.p1)
-        self.M2T = self.pirate_matrix(self.regions[1], self.region_idx[1], self.p2).T.copy()
+        M2 = self.pirate_matrix(self.regions[1], self.region_idx[1], self.p2)
+        self.M2T = M2.T.copy()
 
         bits = np.array([self.treasure_bit.get(c, 0) for c in self.cells])
-        t = np.arange(nT)[:, None]
-        self.tnext = t & ~bits[None, :]
-        gain = np.where((t & bits[None, :]) != 0, self.Rt, 0.0)
+        masks = np.arange(nT)[:, None]
+        self.tnext = masks & ~bits[None, :]
+        hit = (masks & bits[None, :]) != 0
+        gain = np.where(hit, self.Rt, 0.0)
 
         sid = np.array([x * self.N + y for x, y in self.cells])
         r1 = np.array([x * self.N + y for x, y in self.regions[0]])
         r2 = np.array([x * self.N + y for x, y in self.regions[1]])
-        caught = (sid[:, None, None] == r1[None, :, None]) | (sid[:, None, None] == r2[None, None, :])
+        on1 = sid[:, None, None] == r1[None, :, None]
+        on2 = sid[:, None, None] == r2[None, None, :]
+        caught = on1 | on2
 
         fort = np.zeros(nS, dtype=bool)
         if self.F in self.cell_idx:
@@ -147,9 +154,10 @@ class Agent:
 
         alive = ~caught & ~fort
         self.keep = self.gamma * alive
-        self.const = self.Rs + np.where(caught, self.Rp, np.where(fort, self.Rf, 0.0))[None] + gain[:, :, None, None] * alive[None]
-        self.sgrid = np.arange(nS)[None, :]
+        bonus = np.where(caught, self.Rp, np.where(fort, self.Rf, 0.0))
+        self.const = self.Rs + bonus[None] + gain[:, :, None, None] * alive[None]
 
+        self.sgrid = np.arange(nS)[None, :]
         self.V = np.zeros((nT, nS, len(self.regions[0]), len(self.regions[1])))
 
     def ship_outcomes(self, V):

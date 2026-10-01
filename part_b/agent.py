@@ -15,6 +15,7 @@ class Agent:
 
         self.env = env
         self.gamma = discount_factor
+        self.alpha = 0.099
         self.num_states = self._or_zero(self.env.num_states)
         self.num_actions = self._or_zero(self.env.num_actions)
         self.num_lanes = self._or_zero(self.env.num_lanes)
@@ -53,7 +54,7 @@ class Agent:
         budget = 0.85 * time_limit
         
         eps_min = 0.15 # epsilon-greedy exploration parameter
-        alpha = 0.1  # Learning rate parameter
+        alpha = self.alpha
 
         # Train the agent to learn a policy for controlling the car.
         while time.time() - start < budget:
