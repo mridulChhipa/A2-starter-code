@@ -1,3 +1,0 @@
-python run.py --num_runs 10 --T 240 --output_dir ./outputs/1 --df 0.99
-
-source ai_a2/bin/activate
