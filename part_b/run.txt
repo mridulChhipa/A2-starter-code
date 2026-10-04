@@ -1,3 +1,5 @@
 python run.py --num_runs 10 --T 240 --output_dir ./outputs/1 --df 0.99
 
 source ai_a2/bin/activate
+
+python -u COL333-A2-CHECKER/benchmark.py evaluate --part b --project-dir /home/harsh-verma/Codes_Linux --agent /home/harsh-verma/Codes_Linux/A2-starter-code/part_b/agent.py 2>&1 | tee part_b_check.txt

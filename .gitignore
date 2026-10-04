@@ -6,3 +6,25 @@ outputs/
 CLAUDE.md
 ai_a2/
 
+# checker
+COL333-A2-CHECKER/
+*_check.txt
+
+# spare copies of the parts
+part_a[0-9]*/
+part_b[0-9]*/
+part_a (Copy)/
+part_b (Copy)/
+
+# notes and spare scripts
+benchmark.md
+**/ImprovementTechniques.md
+**/agent_backup.py
+**/agent_back.py
+**/run_tests.py
+**/repeat.py
+**/alpha_scores.md
+
+# keep the whole submission folder
+!submission/
+!submission/**

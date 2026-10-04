@@ -1,1 +1,4 @@
-python run.py --layout_file tests/1/layout.txt --prob_file tests/1/prob.txt --num_runs 10 --T 120 --output_dir ./outputs/1
+python run.py --layout_file tests/1/layout.txt --prob_file tests/1/prob.txt --num_runs 10 --T 60 --output_dir ./outputs/1
+
+
+python -u COL333-A2-CHECKER/benchmark.py evaluate --part a --project-dir /home/harsh-verma/Codes_Linux --agent /home/harsh-verma/Codes_Linux/A2-starter-code/part_a2/agent.py 2>&1 | tee part_a2_check.txt

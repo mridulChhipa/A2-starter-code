@@ -71,6 +71,7 @@ class Agent:
 
         self.build_model()
 
+
     def bfs(self, x, y, region):
         """
         Perform a breadth-first search to identify the region of the pirate.
@@ -95,6 +96,7 @@ class Agent:
                     visited.add((nx, ny))
                     queue.append((nx, ny))
 
+
     def distances(self, sources):
         """Return the fewest ship moves from each reachable cell to the nearest cell in sources."""
         dist = {s: 0 for s in sources}
@@ -108,37 +110,33 @@ class Agent:
                     queue.append((nx, ny))
         return dist
 
-    def step(self, pos, d, allowed):
+
+    def step_check(self, pos, d, allowed):
         x, y = pos[0] + d[0], pos[1] + d[1]
         if 0 <= x < self.N and 0 <= y < self.N and self.layout[x][y] in allowed:
             return (x, y)
         return pos
 
-    def pirate_matrix(self, region, index, probs):
-        M = np.zeros((len(region), len(region)))
-        for i, p in enumerate(region):
-            for d, pr in zip(self.dirs, probs):
-                M[i, index[self.step(p, d, self.pirate_cells)]] += pr
-        return M
+    def pirate_transition_matrix(self, region, index, probabilities):
+        matrix = np.zeros((len(region), len(region)))
+        for cell_i, p in enumerate(region):
+            for dir, pr in zip(self.dirs, probabilities):
+                cell_j = index[self.step_check(p, dir, self.pirate_cells)]
+                matrix[cell_i, cell_j] += pr
+        return matrix
 
     def build_model(self):
         nS = len(self.cells)
         nT = 1 << len(self.treasure_locations)
 
         self.nxt = np.array([
-            [self.cell_idx[self.step(c, d, self.ship_cells)] for d in self.dirs]
+            [self.cell_idx[self.step_check(c, d, self.ship_cells)] for d in self.dirs]
             for c in self.cells
         ])
 
-        self.M1 = self.pirate_matrix(self.regions[0], self.region_idx[0], self.p1)
-        M2 = self.pirate_matrix(self.regions[1], self.region_idx[1], self.p2)
-        self.M2T = M2.T.copy()
-
-        bits = np.array([self.treasure_bit.get(c, 0) for c in self.cells])
-        masks = np.arange(nT)[:, None]
-        self.tnext = masks & ~bits[None, :]
-        hit = (masks & bits[None, :]) != 0
-        gain = np.where(hit, self.Rt, 0.0)
+        self.pir1_mat = self.pirate_transition_matrix(self.regions[0], self.region_idx[0], self.p1)
+        self.pir2_mat = self.pirate_transition_matrix(self.regions[1], self.region_idx[1], self.p2)
+        self.pir2_mat_trans = self.pir2_mat.T.copy()
 
         sid = np.array([x * self.N + y for x, y in self.cells])
         r1 = np.array([x * self.N + y for x, y in self.regions[0]])
@@ -154,15 +152,30 @@ class Agent:
 
         alive = ~caught & ~fort
         self.keep = self.gamma * alive
-        bonus = np.where(caught, self.Rp, np.where(fort, self.Rf, 0.0))
-        self.const = self.Rs + bonus[None] + gain[:, :, None, None] * alive[None]
+        self.base = self.Rs + np.where(caught, self.Rp, np.where(fort, self.Rf, 0.0))
 
-        self.sgrid = np.arange(nS)[None, :]
+        masks = np.arange(nT)
+        self.trs = []
+        for location, bit in self.treasure_bit.items():
+            s = self.cell_idx.get(location)
+            if s is None:
+                continue
+            ix = np.flatnonzero((masks & bit) != 0)
+            tn = masks[ix] & ~bit
+            self.trs.append((s, ix, tn, self.keep[s], self.base[s], self.Rt * alive[s]))
+
         self.V = np.zeros((nT, nS, len(self.regions[0]), len(self.regions[1])))
 
+    def extract_policy(self):
+        G = self.ship_outcomes(self.V)
+        pick = G.argmax(axis=2) if self.ps >= 0.25 else G.argmin(axis=2)
+        self.pi = pick.astype(np.int8)
+
     def ship_outcomes(self, V):
-        U = V[self.tnext, self.sgrid] * self.keep + self.const
-        E = np.matmul(self.M1, U) @ self.M2T
+        U = V * self.keep + self.base
+        for s, ix, tn, ks, bs, add in self.trs:
+            U[ix, s] = V[tn, s] * ks + bs + add
+        E = np.matmul(self.pir1_mat, U) @ self.pir2_mat_trans
         return E[:, self.nxt]
 
     def backup(self, V):
@@ -172,10 +185,6 @@ class Agent:
         best = G.max(axis=2) if edge >= 0 else G.min(axis=2)
         return spread * G.sum(axis=2) + edge * best
 
-    def extract_policy(self):
-        G = self.ship_outcomes(self.V)
-        pick = G.argmax(axis=2) if self.ps >= 0.25 else G.argmin(axis=2)
-        self.pi = pick.astype(np.int8)
 
     def get_action(self, ship_location, pirate_locations, treasure_locations) -> int:
         """
@@ -205,8 +214,8 @@ class Agent:
         """
 
         t = 0
-        for loc in treasure_locations:
-            t |= self.treasure_bit[tuple(loc)]
+        for locations in treasure_locations:
+            t |= self.treasure_bit[tuple(locations)]
         s = self.cell_idx[tuple(ship_location)]
         p1 = self.region_idx[0][tuple(pirate_locations[0])]
         p2 = self.region_idx[1][tuple(pirate_locations[1])]
@@ -227,7 +236,8 @@ class Agent:
         """
 
         start = monotonic()
-        deadline = start + 0.9 * time
+        budget = max(0.9 * time, time - 5)
+        deadline = start + budget
         sweep = 0.0
 
         while True:
@@ -235,12 +245,7 @@ class Agent:
             if begin + 2 * sweep >= deadline:
                 break
 
-            V = self.backup(self.V)
-            delta = np.abs(V - self.V).max()
-            self.V = V
+            self.V = self.backup(self.V)
             sweep = monotonic() - begin
-
-            if delta < 1e-7:
-                break
 
         self.extract_policy()
